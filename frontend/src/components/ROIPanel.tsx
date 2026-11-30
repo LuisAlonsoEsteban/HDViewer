@@ -3,9 +3,10 @@ import { Autocomplete, Button, Checkbox, Group, NumberInput, Select, Stack, Text
 import { ApiError, getJson, sendJson } from "../api/client";
 import { bridge } from "../bokeh/bridge";
 import { refreshLayer } from "../map/layers";
-import { arm, claim, disown, DrawMode, Drawn, focus, Outline, showDraft, showOutlines } from "../map/roi";
+import { arm, claim, disarm, disown, DrawMode, Drawn, focus, Outline, showDraft, showOutlines } from "../map/roi";
 import { Layer, useApp } from "../store/app";
 import { notifyError, reportError } from "../notify";
+import { create as createStore } from "zustand";
 
 interface ROIInfo extends Outline {
   id: string;
@@ -32,27 +33,40 @@ const KIND_LABELS: Record<string, string> = {
   box: "bounding box", lasso: "lasso", point: "seed + radius", barcode: "barcode + radius", group: "group + radius",
 };
 
+/** The ROI being defined on each layer: the form, the draft and whether a
+ * preview or save is running. Kept outside the panel: switching tool tabs
+ * unmounts it while those requests go on. */
+interface Draft {
+  list?: ROIList; name: string; method: DrawMode; radius: number | string; seedSource: string; barcode: string;
+  seedGroup: string | null; region: string; draft: { shape: Shape; seeds: number | null } | null;
+  drawing: boolean; previewing: boolean; saving: boolean; message: Message;
+}
+const INITIAL = { text: "Choose a method and draw an ROI.", error: false };
+const fresh = (radius: number): Draft => ({
+  name: "", method: "box", radius, seedSource: "map", barcode: "", seedGroup: null, region: "full", draft: null,
+  drawing: false, previewing: false, saving: false, message: INITIAL,
+});
+const useDrafts = createStore<{ drafts: Record<string, Draft> }>(() => ({ drafts: {} }));
+const previews = new Map<string, AbortController>();     // the running preview of each layer
+
 /** ROIs tool: draw regions, then group, select or focus them. */
 export function ROIPanel({ layer }: { layer: Layer }) {
   const config = useApp((s) => s.config);
   const version = useApp((s) => s.analysisVersion[layer.id] ?? 0);
   const analysesChanged = useApp((s) => s.analysesChanged);
-  const [list, setList] = useState<ROIList>();
-  const [name, setName] = useState("");
-  const [method, setMethod] = useState<DrawMode>("box");
-  const [radius, setRadius] = useState<number | string>(config?.roi.default_radius ?? 50);
-  const [seedSource, setSeedSource] = useState("map");
-  const [barcode, setBarcode] = useState("");
+  const id = layer.id;
+  const initial = fresh(config?.roi.default_radius ?? 50);
+  const state = useDrafts((s) => s.drafts[id]) ?? initial;
+  const { list, name, method, radius, seedSource, barcode, seedGroup, region, draft, drawing, previewing, saving, message } = state;
+  // Updates go to this layer's entry, also after the panel has unmounted
+  const current = () => useDrafts.getState().drafts[id] ?? initial;
+  const put = (changes: Partial<Draft>) =>
+    useDrafts.setState((s) => ({ drafts: { ...s.drafts, [id]: { ...(s.drafts[id] ?? initial), ...changes } } }));
+  const setList = (next: ROIList | undefined | ((l: ROIList | undefined) => ROIList | undefined)) =>
+    put({ list: typeof next === "function" ? next(current().list) : next });
+  const setMessage = (value: Message) => put({ message: value });
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [seedGroup, setSeedGroup] = useState<string | null>(null);
-  const [region, setRegion] = useState("full");
-  const [draft, setDraft] = useState<{ shape: Shape; seeds: number | null } | null>(null);
-  const [drawing, setDrawing] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<Message>({ text: "Choose a method and draw an ROI.", error: false });
-  const preview = useRef<AbortController | null>(null);
-  const base = `layers/${encodeURIComponent(layer.id)}`;
+  const base = `layers/${encodeURIComponent(id)}`;
   const seeded = layer.aggregation_factors.length > 0;          // barcode and group seeds: bins layers
   const mode = method !== "radius" || !seeded ? "draw" : seedSource;   // draw | map | barcode | group
 
@@ -61,45 +75,51 @@ export function ROIPanel({ layer }: { layer: Layer }) {
   }, [version, base]);
   // Saved outlines on the map (hidden with the layer)
   useEffect(() => {
-    if (list) showOutlines(layer.id, layer.visible ? list.rois.filter((r) => r.visible) : []);
-  }, [list, layer.visible, layer.id]);
-  // A draft belongs to this panel: leaving the tab or hiding the layer drops it
-  useEffect(() => () => cancel(false), []);
+    if (list) showOutlines(id, layer.visible ? list.rois.filter((r) => r.visible) : []);
+  }, [list, layer.visible, id]);
+  // Leaving the tab stops a drawing in progress; a running preview or save and
+  // the draft are kept for when the panel comes back
+  useEffect(() => () => {
+    if (current().drawing) {
+      disarm(id);
+      put({ drawing: false, message: INITIAL });
+    }
+  }, []);
   useEffect(() => { if (!layer.visible) cancel(); }, [layer.visible]);
 
   // Local state only: the map's tool and draft are dropped by disown(), or
   // were taken over by another layer's panel (claim)
   const reset = (text = "Choose a method and draw an ROI.") => {
-    preview.current?.abort();
-    setDraft(null);
-    setDrawing(false);
-    setPreviewing(false);
-    if (text) setMessage({ text, error: false });
+    previews.get(id)?.abort();
+    put({ draft: null, drawing: false, previewing: false, ...(text ? { message: { text, error: false } } : {}) });
   };
   const cancel = (say = true) => {
-    disown(layer.id);
+    disown(id);
     reset(say ? undefined : "");
   };
   const lost = () => reset("Drawing moved to another layer.");
-  const radiusValue = () => (typeof radius === "number" && radius > 0 ? radius : null);
+  const radiusValue = () => {
+    const r = current().radius;
+    return typeof r === "number" && r > 0 ? r : null;
+  };
 
   const showPreview = async (shape: Shape, zoom = false) => {
-    preview.current?.abort();
-    const controller = (preview.current = new AbortController());
+    previews.get(id)?.abort();
+    const controller = new AbortController();
+    previews.set(id, controller);
     const r = radiusValue();
     if (shape.kind !== "box" && shape.kind !== "lasso" && r === null) {
       setMessage({ text: "Enter a positive radius.", error: true });
       return;
     }
-    claim(layer.id, lost);
-    setPreviewing(true);
-    setMessage({ text: shape.kind === "group" ? "Combining the group's seed neighbourhoods…" : "Previewing…", error: false });
+    claim(id, lost);
+    put({ previewing: true, message: {
+      text: shape.kind === "group" ? "Combining the group's seed neighbourhoods…" : "Previewing…", error: false } });
     try {
       const result = await sendJson<Preview>("POST", `${base}/rois/preview`, { ...shape, radius: r }, controller.signal);
       if (controller.signal.aborted) return;
-      showDraft(layer.id, result);
-      setDraft({ shape, seeds: result.seeds });
-      setMessage({ text: "Draft ready. Save ROI or cancel.", error: false });
+      showDraft(id, result);
+      put({ draft: { shape, seeds: result.seeds }, message: { text: "Draft ready. Save ROI or cancel.", error: false } });
       if (zoom) {
         const [x0, y0, x1, y1] = result.bounds;
         const px = 0.05 * (x1 - x0), py = 0.05 * (y1 - y0);
@@ -107,11 +127,13 @@ export function ROIPanel({ layer }: { layer: Layer }) {
       }
     } catch (exc: any) {
       if (controller.signal.aborted || (exc instanceof ApiError && exc.status === 409)) return;   // superseded
-      showDraft(layer.id, null);
-      setDraft(null);
-      setMessage({ text: exc.message, error: true });
+      showDraft(id, null);
+      put({ draft: null, message: { text: exc.message, error: true } });
     } finally {
-      if (preview.current === controller) setPreviewing(false);
+      if (previews.get(id) === controller) {
+        previews.delete(id);
+        put({ previewing: false });
+      }
     }
   };
 
@@ -126,24 +148,27 @@ export function ROIPanel({ layer }: { layer: Layer }) {
       return void showPreview({ kind: "group", group: seedGroup, exclude_group: region === "minus_group" });
     }
     if (method === "radius" && radiusValue() === null) return setMessage({ text: "Enter a positive radius.", error: true });
-    const armed = arm(layer.id, method, (shape) => { setDrawing(false); showPreview(shape); }, lost);
+    const armed = arm(id, method, (shape) => { put({ drawing: false }); showPreview(shape); }, lost);
     if (!armed) return setMessage({ text: "The map is not ready yet.", error: true });
-    setDrawing(true);
-    setMessage({
+    put({ drawing: true, message: {
       text: `Drawing for ${layer.title}: ${method === "radius" ? "click the seed on the map." : "drag the region on the map."}`,
-      error: false,
-    });
+      error: false } });
   };
 
-  // A new radius, group or region redraws the seed-based draft (debounced)
+  // A new radius, group or region redraws the seed-based draft (debounced); not
+  // when the panel (re)mounts with an existing draft
+  const settings = JSON.stringify([radius, seedGroup, region]);
+  const shown = useRef(settings);
   useEffect(() => {
+    if (shown.current === settings) return;
+    shown.current = settings;
     if (!draft || draft.shape.kind === "box" || draft.shape.kind === "lasso") return;
     const shape = draft.shape.kind === "group"
       ? { ...draft.shape, group: seedGroup ?? draft.shape.group, exclude_group: region === "minus_group" }
       : draft.shape;
     const timer = setTimeout(() => showPreview(shape), config?.roi.preview_debounce_ms ?? 200);
     return () => clearTimeout(timer);
-  }, [radius, seedGroup, region]);
+  }, [settings]);
 
   useEffect(() => {
     if (mode !== "barcode" || !barcode.trim()) return setSuggestions([]);
@@ -154,19 +179,16 @@ export function ROIPanel({ layer }: { layer: Layer }) {
 
   const save = async () => {
     if (!draft) return;
-    setSaving(true);
-    setMessage({ text: "Computing ROI membership…", error: false });
+    put({ saving: true, message: { text: "Computing ROI membership…", error: false } });
     try {
       const result = await sendJson<ROIList>("POST", `${base}/rois`, { ...draft.shape, name, radius: radiusValue() });
       const roi = result.rois[result.rois.length - 1];
       cancel(false);
-      setList(result);
-      setName("");
-      setMessage({ text: `${roi.name}: ${(roi.count ?? 0).toLocaleString()} observations`, error: false });
+      put({ list: result, name: "", message: { text: `${roi.name}: ${(roi.count ?? 0).toLocaleString()} observations`, error: false } });
     } catch (exc: any) {
       setMessage({ text: exc.message, error: true });
     } finally {
-      setSaving(false);
+      put({ saving: false });
     }
   };
 
@@ -215,33 +237,33 @@ export function ROIPanel({ layer }: { layer: Layer }) {
 
   return (
     <Stack gap="sm">
-      <TextInput label="ROI name (optional)" placeholder="ROI 1" value={name} onChange={(e) => setName(e.currentTarget.value)}
+      <TextInput label="ROI name (optional)" placeholder="ROI 1" value={name} onChange={(e) => put({ name: e.currentTarget.value })}
                  wrapperProps={{ "data-tour": "roi-form" }} />
       <Select label="Geometry" value={method} allowDeselect={false}
               data={[{ value: "box", label: "Bounding box" }, { value: "lasso", label: "Lasso" }, { value: "radius", label: "Seed + radius" }]}
-              onChange={(value) => changeMethod(() => setMethod(value as DrawMode))} />
+              onChange={(value) => changeMethod(() => put({ method: value as DrawMode }))} />
       {method === "radius" && (
-        <NumberInput label={`Radius (${unit})`} min={0} decimalScale={3} value={radius} onChange={setRadius} />
+        <NumberInput label={`Radius (${unit})`} min={0} decimalScale={3} value={radius} onChange={(value) => put({ radius: value })} />
       )}
       {method === "radius" && seeded && (
         <Select label="Seed source" value={seedSource} allowDeselect={false}
                 data={[{ value: "map", label: "Click on map" }, { value: "barcode", label: "Find barcode / bin index" },
                        { value: "group", label: "All bins in a group" }]}
-                onChange={(value) => changeMethod(() => setSeedSource(value ?? "map"))} />
+                onChange={(value) => changeMethod(() => put({ seedSource: value ?? "map" }))} />
       )}
       {mode === "barcode" && (
         <Autocomplete label="Barcode / bin index" placeholder="Type a native barcode…" data={suggestions} value={barcode}
-                      onChange={(value) => { if (draft) cancel(); setBarcode(value); }}
-                      onOptionSubmit={(value) => { setBarcode(value); showPreview({ kind: "barcode", barcode: value }, true); }} />
+                      onChange={(value) => { if (draft) cancel(); put({ barcode: value }); }}
+                      onOptionSubmit={(value) => { put({ barcode: value }); showPreview({ kind: "barcode", barcode: value }, true); }} />
       )}
       {mode === "group" && (
         <>
           <Select label="Seed group" placeholder={groups.length ? "Choose a group" : "Create a group first"} data={groups}
                   value={seedGroup && groups.includes(seedGroup) ? seedGroup : null}
-                  onChange={(value) => { setSeedGroup(value); if (value && !draft) showPreview({ kind: "group", group: value, exclude_group: region === "minus_group" }); }} />
+                  onChange={(value) => { put({ seedGroup: value }); if (value && !draft) showPreview({ kind: "group", group: value, exclude_group: region === "minus_group" }); }} />
           <Select label="ROI region" value={region} allowDeselect={false}
                   data={[{ value: "full", label: "Full ROI" }, { value: "minus_group", label: "ROI minus group" }]}
-                  onChange={(value) => setRegion(value ?? "full")} />
+                  onChange={(value) => put({ region: value ?? "full" })} />
         </>
       )}
       {draft?.shape.kind === "barcode" && <Text size="xs" c="dark.1">Seed: {draft.shape.barcode} · native bin centre.</Text>}

@@ -41,6 +41,11 @@ export function disown(id: string): void {
   owner = null;
 }
 
+/** Stop `id`'s drawing tool, keeping its draft on the map. */
+export function disarm(id: string): void {
+  if (owner?.id === id) stopDrawing?.();
+}
+
 /** Arm the map tool for `mode`; `done` gets the drawn shape. */
 export function arm(id: string, mode: DrawMode, done: (shape: Drawn) => void, lost: () => void): boolean {
   claim(id, lost);

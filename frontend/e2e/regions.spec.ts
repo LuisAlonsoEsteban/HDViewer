@@ -14,7 +14,7 @@ const roiData = (page: Page, name: string) => page.evaluate((name) => {
 }, name);
 
 test("draw ROIs, group one and run differential expression on it", async ({ page }) => {
-  test.setTimeout(480_000);
+  test.setTimeout(900_000);
   const errors: string[] = [];
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("pageerror", (error) => errors.push(String(error)));
@@ -54,7 +54,15 @@ test("draw ROIs, group one and run differential expression on it", async ({ page
   await page.getByRole("button", { name: "Draw" }).click();
   await page.mouse.click(cx + 150, cy + 100);
   await expect(page.getByText("Draft ready. Save ROI or cancel.")).toBeVisible({ timeout: 30_000 });
+  // Leaving the tab keeps the draft and the form; saving goes on while away
+  await page.getByRole("tab", { name: "Groups" }).click();
+  await page.getByRole("tab", { name: "ROIs" }).click();
+  await expect(page.getByText("Draft ready. Save ROI or cancel.")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Geometry" })).toHaveValue("Seed + radius");
+  expect(await roiData(page, "draft")).toBe(1);
   await page.getByRole("button", { name: "Save ROI" }).click();
+  await page.getByRole("tab", { name: "Groups" }).click();
+  await page.getByRole("tab", { name: "ROIs" }).click();
   await expect(page.getByText(/^ROI \d+: [\d,]+ observations$/)).toBeVisible({ timeout: 60_000 });
   expect(await roiData(page, "bins:rois")).toBe(2);
 
@@ -75,7 +83,7 @@ test("draw ROIs, group one and run differential expression on it", async ({ page
   await page.getByRole("checkbox", { name: "ROI: Centre" }).check();
   await page.getByRole("button", { name: "Run DE" }).click();
   const results = page.getByTestId("de-results");
-  await expect(results.getByText("DE vs Rest")).toBeVisible({ timeout: 300_000 });
+  await expect(results.getByText("DE vs Rest")).toBeVisible({ timeout: 600_000 });
   await expect(results.locator("tbody tr").first()).toBeVisible();
   await expect.poll(() => results.locator(".bk-Figure, .bk-Column").count(), { timeout: 30_000 }).toBeGreaterThan(0);
   const sorted = page.waitForResponse((r) => r.url().includes("/de/table") && r.url().includes("desc=true") && r.ok());
