@@ -90,6 +90,9 @@ class Plugin:
     # Parameters that change only the speed (e.g. worker counts), not the
     # result; left out of cache keys so any setting reuses a cached run
     performance_params: list = field(default_factory=list)
+    # The method parallelises with worker processes (e.g. R's doParallel): each
+    # gets one BLAS/OpenMP thread instead of the run's whole thread budget
+    single_threaded_blas: bool = False
     # flag -> server environment variable whose value the runner appends as
     # `flag value` without putting it in any command line it launches
     secret_args: dict = field(default_factory=dict)
@@ -137,6 +140,7 @@ def load_plugin(path):
         output_mount=manifest.get("output_mount", "/data/output"),
         reference_params=manifest.get("reference_params", []),
         performance_params=manifest.get("performance_params", []),
+        single_threaded_blas=bool(manifest.get("single_threaded_blas", False)),
     )
 
 

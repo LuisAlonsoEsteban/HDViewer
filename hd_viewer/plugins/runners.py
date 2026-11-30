@@ -23,6 +23,7 @@ CONTAINER_OUTPUT = "/data/output"
 # running at once on a shared machine that exhausts per-user thread limits
 THREAD_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                     "NUMEXPR_NUM_THREADS", "TF_NUM_INTRAOP_THREADS", "VHD_SEG_THREADS", "VHD_DECONV_THREADS")
+BLAS_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 DEFAULT_THREADS = 8
 # Image inspection is local; pulls/builds of multi-GB images may take long
 INSPECT_TIMEOUT = 60
@@ -46,9 +47,12 @@ class Runner:
         # Wall-clock limit of one run; a hung method would otherwise hold its slot forever
         self.timeout = _seconds(config.get("timeout_minutes"))
 
-    def plugin_env(self):
+    def plugin_env(self, plugin=None):
         """Environment set inside every plugin run."""
         env = {name: str(self.threads) for name in THREAD_VARIABLES}
+        if getattr(plugin, "single_threaded_blas", False):
+            # N worker processes x N BLAS threads each would oversubscribe the cores
+            env.update({name: "1" for name in BLAS_VARIABLES})
         env["TF_NUM_INTEROP_THREADS"] = "2"
         env["VHD_DECONV_GPU"] = "1" if self.gpu else "0"
         # Ignore pip --user packages (~/.local): Apptainer mounts the home directory,
@@ -81,7 +85,7 @@ class Runner:
         name = f"vhd-{plugin.name}-{uuid.uuid4().hex[:12]}"
         with open(log_path, "w") as log:
             self.prepare(plugin, on_progress, log)
-            argv, env = self.command(plugin, Path(input_dir), Path(output_dir), self.plugin_env(), name=name)
+            argv, env = self.command(plugin, Path(input_dir), Path(output_dir), self.plugin_env(plugin), name=name)
             log.write(self.redact("$ " + " ".join(map(str, argv))) + "\n")
             log.flush()
             on_progress(0, f'Launching {plugin.title} ({self.name}); image download and environment startup may take time')

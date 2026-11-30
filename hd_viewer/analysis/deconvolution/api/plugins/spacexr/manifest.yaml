@@ -89,3 +89,6 @@ params:
 reference_params: [reference_min_UMI, n_max_cells, CELL_MIN_INSTANCE, seed]
 # Each observation is fitted on its own, so the number of R workers does not change the result
 performance_params: [max_cores]
+# RCTD fits bins in max_cores R worker processes; multithreaded OpenBLAS in each
+# of them would start max_cores x threads threads on the run's cores
+single_threaded_blas: true

@@ -345,6 +345,13 @@ class ContainerCommandTests(unittest.TestCase):
                 self.assertIn('--cleanenv', argv)
         self.assertEqual(env, original)
 
+    def test_worker_process_plugins_get_one_blas_thread(self):
+        runner = ApptainerRunner(dict(threads_per_run=16), sdk_dir=SDK_DIR, segmentation_root=ROOT)
+        rctd, nnls = runner.plugin_env(discover()['spacexr']), runner.plugin_env(discover()['nnls'])
+        for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
+            self.assertEqual((rctd[name], nnls[name]), ('1', '16'))
+        self.assertEqual(rctd['VHD_DECONV_THREADS'], '16')          # the budget for its workers
+
     def test_unstructured_container_startup_output_is_visible(self):
         runner = DockerRunner({}, sdk_dir=SDK_DIR, segmentation_root=ROOT)
         log, messages = io.StringIO(), []
