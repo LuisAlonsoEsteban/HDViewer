@@ -126,6 +126,10 @@ ROI_SEED_BATCH_SIZE = 256
 ROI_PREVIEW_DEBOUNCE_MS = 200
 ROI_BARCODE_MAX_COMPLETIONS = 50
 ROI_OVERLAY_MAX_VERTICES = 20000
+# ROIs whose exact outline has more vertices (e.g. a radius around a large,
+# scattered group) are not outlined on the map: simplifying them for display
+# takes minutes. Membership, counts and every other ROI action are unaffected
+ROI_OUTLINE_MAX_VERTICES = int(os.environ.get("VHD_ROI_OUTLINE_MAX_VERTICES", 50_000))
 ROI_OVERLAY_MAX_SIZE = 768
 
 # Segmentation; config.yaml and explicit parameters override these defaults

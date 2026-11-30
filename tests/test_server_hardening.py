@@ -102,6 +102,18 @@ class OrphanFolderTests(ServerTestCase):
         self.assertTrue(session_upload_dir(live.sid).exists())
 
 
+class FrontEndCacheTests(ServerTestCase):
+    def test_app_page_is_revalidated_and_bundles_are_immutable(self):
+        from hd_viewer.api.main import DIST
+        if not (DIST / "index.html").exists():
+            self.skipTest("front end not built")
+        client = self.client()
+        page = client.get("/")
+        self.assertEqual(page.headers["cache-control"], "no-cache")
+        bundle = next((DIST / "assets").glob("*.js")).name
+        self.assertIn("immutable", client.get(f"/assets/{bundle}").headers["cache-control"])
+
+
 class ValidationTests(unittest.TestCase):
     def test_non_numeric_parameters_are_value_errors(self):
         param = Param(name="epochs", type="int", default=10, min=1, max=100)

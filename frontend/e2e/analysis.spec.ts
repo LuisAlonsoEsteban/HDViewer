@@ -30,7 +30,7 @@ test("cluster the layer, hide a cluster and create a group", async ({ page }) =>
     const doc = (window as any).hdv.docs.get("map");
     const booleans = doc.get_model_by_name("bins:filter").booleans;
     return booleans ? booleans.filter((b: boolean) => !b).length : 0;
-  })).toBeGreaterThan(0);
+  }), { timeout: 30_000 }).toBeGreaterThan(0);      // ~100k native bins: slow to draw without a GPU
 
   // Groups
   await page.getByRole("tab", { name: "Groups" }).click();
@@ -81,7 +81,7 @@ test("cluster the layer, hide a cluster and create a group", async ({ page }) =>
   await page.getByRole("tab", { name: "Groups" }).click();
   const colourByGroups = page.getByRole("button", { name: "Colour the map by groups" });
   await colourByGroups.click();
-  await expect(colourByGroups).toHaveCount(0);
+  await expect(colourByGroups).toHaveCount(0, { timeout: 30_000 });    // recolours ~100k native bins
   await expect(page.getByText("The map could not be coloured by groups")).toHaveCount(0);
 
   expect(errors.filter((e) => !/favicon/.test(e))).toEqual([]);

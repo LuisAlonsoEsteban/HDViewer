@@ -11,7 +11,8 @@ export type Drawn =
   | { kind: "point"; centre: [number, number] };
 
 // Polygons, each a list of rings (exterior first), as in Bokeh's multi_polygons
-export interface Outline { xs: number[][][]; ys: number[][][] }
+// Null when the ROI is too complex to outline (VHD_ROI_OUTLINE_MAX_VERTICES)
+export interface Outline { xs: number[][][] | null; ys: number[][][] | null }
 export interface SavedOutline extends Outline { colour: string }
 
 // One owner (a layer's ROI panel) holds the drawing tool and the draft; a new
@@ -85,13 +86,16 @@ export function arm(id: string, mode: DrawMode, done: (shape: Drawn) => void, lo
 /** The dashed outline of `id`'s ROI being drawn (null clears it). */
 export function showDraft(id: string, outline: Outline | null): void {
   const draft = mapModel("draft");
-  if (draft && owner?.id === id) draft.data = outline ? { xs: [outline.xs], ys: [outline.ys] } : { xs: [], ys: [] };
+  if (draft && owner?.id === id) {
+    draft.data = outline?.xs && outline.ys ? { xs: [outline.xs], ys: [outline.ys] } : { xs: [], ys: [] };
+  }
 }
 
 /** A layer's saved ROI outlines, in their colours. */
 const shownOutlines = new Map<string, SavedOutline[]>();
 
 export function showOutlines(layer: string, outlines: SavedOutline[]): void {
+  outlines = outlines.filter((o) => o.xs && o.ys);
   shownOutlines.set(layer, outlines);
   const source = bridge.model(layer, "rois");
   if (source) {

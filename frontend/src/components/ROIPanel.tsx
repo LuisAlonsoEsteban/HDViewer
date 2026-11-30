@@ -119,7 +119,9 @@ export function ROIPanel({ layer }: { layer: Layer }) {
       const result = await sendJson<Preview>("POST", `${base}/rois/preview`, { ...shape, radius: r }, controller.signal);
       if (controller.signal.aborted) return;
       showDraft(id, result);
-      put({ draft: { shape, seeds: result.seeds }, message: { text: "Draft ready. Save ROI or cancel.", error: false } });
+      put({ draft: { shape, seeds: result.seeds }, message: { text: result.xs
+        ? "Draft ready. Save ROI or cancel."
+        : "Draft ready (too complex to outline on the map). Save ROI or cancel.", error: false } });
       if (zoom) {
         const [x0, y0, x1, y1] = result.bounds;
         const px = 0.05 * (x1 - x0), py = 0.05 * (y1 - y0);
@@ -309,7 +311,9 @@ export function ROIPanel({ layer }: { layer: Layer }) {
             <Button size="compact-xs" color="red" variant="light" onClick={() => act(roi, "delete")}
                     aria-label={`Delete ${roi.name}`}>Delete</Button>
           </Group>
-          <Checkbox size="xs" label="Outline" checked={roi.visible} onChange={(e) => outline(roi, e.currentTarget.checked)} />
+          {roi.xs
+            ? <Checkbox size="xs" label="Outline" checked={roi.visible} onChange={(e) => outline(roi, e.currentTarget.checked)} />
+            : <Text size="xs" c="dark.2">No outline on the map: too many bins / too complex a shape.</Text>}
         </Stack>
       ))}
     </Stack>

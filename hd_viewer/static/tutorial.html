@@ -403,13 +403,15 @@
       to subtract the source-group bin footprints and exclude those bins from ROI membership.
       If subtraction leaves no region, increase the radius. The preview updates automatically when
       the group, radius, or ROI region changes; Preview group
-      also rebuilds it on demand. Complex outlines are prepared in the background and displayed as
-      bounded-resolution overview images so large groups do not send millions of polygon vertices to
-      the browser. Zoomed edges may look pixelated; saved geometry, membership, selection, and generated
-      groups still use the exact region. The source-group footprint is reused when only the radius changes.
+      also rebuilds it on demand. Large outlines are simplified for display. ROIs built from many,
+      scattered bins (an outline of more than 50,000 vertices by default; set
+      <code>VHD_ROI_OUTLINE_MAX_VERTICES</code> on the server to change it) are not outlined on the map,
+      because drawing them would take minutes; the panel says so. Saved geometry, membership, selection,
+      focus and generated groups still use the exact region: create a group from the ROI to see its bins.
+      The source-group footprint is reused when only the radius changes.
       Save ROI commits that single region. Other group members and nearby
       bins can belong to the ROI through the normal shape-intersection rule.</p>
-      <p>A white outline previews the draft. Save ROI commits it; Cancel discards it. Membership is
+      <p>A white outline previews the draft (unless it is too complex, see above). Save ROI commits it; Cancel discards it. Membership is
       computed over all native, sequenced observations whose shapes intersect or touch the region,
       independently of visible data and bin aggregation. Empty ROIs can still be saved and focused.</p>
       <p>Focus fits the viewport with a small margin. Select highlights the members on the map and

@@ -31,6 +31,10 @@ class ROI:
     seed_count: int | None = None
     excluded_seed_mask: np.ndarray | None = None
     seed_barcode: str | None = None
+    # The band before the source group was subtracted: membership tests it (fast)
+    # and removes the excluded seed bins, giving the same members as `geometry`
+    membership_geometry: object = None
+    outline: tuple | None = None        # (xs, ys) sent to the browser, computed once
 
     @property
     def count(self):
@@ -126,8 +130,10 @@ class ROIGeometry:
             names = gdf.iloc[candidates][self.sample.on].astype(str)
             return np.asarray(self.sample.adata.obs_names.isin(names), dtype=bool)
 
-    def compute_group_radius(self, group, radius, factors, mask=None, cancelled=None, exclude_group=False):
-        """Union native-bin radius neighbourhoods, optionally subtracting the group."""
+    def compute_group_radius(self, group, radius, factors, mask=None, cancelled=None, exclude_group=False,
+                             return_full=False):
+        """Union native-bin radius neighbourhoods, optionally subtracting the group.
+        With `return_full`, also returns the region before the subtraction."""
         if not hasattr(self.sample, 'AGGREGATION_FACTORS'):
             raise ValueError("Group-bin seeds are available on bins layers.")
         self.radius_geometry(0., 0., radius, *factors)  # Validate radius and calibration.
@@ -177,6 +183,7 @@ class ROIGeometry:
         region = scale(region, xfact=1 / factors[0], yfact=1 / factors[1], origin=(0, 0))
         if transform is not None:
             region = transform.geometry(region)
+        full = region
 
         if exclude_group:
             if cancelled is not None and cancelled():
@@ -190,19 +197,9 @@ class ROIGeometry:
                 footprint = cached[3]
             else:
                 report("Combining source-group bin geometries")
-                parts = []
-                for start in range(0, len(group_geometries), settings.ROI_SEED_BATCH_SIZE):
-                    self._check_cancelled(cancelled)
-                    parts.append(shapely.union_all(group_geometries[start:start + settings.ROI_SEED_BATCH_SIZE]))
-                
-                while len(parts) > 1:
-                    merged = []
-                    for start in range(0, len(parts), 2):
-                        self._check_cancelled(cancelled)
-                        merged.append(shapely.union_all(parts[start:start + 2]))
-                    parts = merged
-
-                footprint = parts[0]
+                self._check_cancelled(cancelled)
+                # One call: GEOS merges the bins far faster than pairwise unions
+                footprint = shapely.union_all(group_geometries)
                 
                 self._check_cancelled(cancelled)
                 with self._group_union_lock:
@@ -217,7 +214,10 @@ class ROIGeometry:
         if cancelled is not None and cancelled():
             raise InterruptedError("Group preview cancelled.")
 
-        return self.validate_geometry(region), len(names)
+        region = self.validate_geometry(region)
+        if return_full:
+            return region, len(names), (full if exclude_group else region)
+        return region, len(names)
 
     def _barcode_index(self):
         """Sorted identifiers and native positions, built only when first used."""
@@ -303,7 +303,7 @@ class ROIGeometry:
 
     def membership(self, roi):
         """Native observations inside `roi` (minus its excluded seed bins)."""
-        mask = self.compute_membership(roi.geometry)
+        mask = self.compute_membership(roi.geometry if roi.membership_geometry is None else roi.membership_geometry)
         # Intersects includes boundary contact. Remove the captured source bins
         # explicitly even when they touch the edge of a subtracted polygon.
         return mask if roi.excluded_seed_mask is None else mask & ~roi.excluded_seed_mask

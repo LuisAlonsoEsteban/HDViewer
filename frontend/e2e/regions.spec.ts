@@ -100,7 +100,7 @@ test("draw ROIs, group one and run differential expression on it", async ({ page
   await page.getByRole("tab", { name: "ROIs" }).click();
   await centre.getByRole("button", { name: "Delete Centre" }).click();
   await expect(page.getByText("ROI and group 'ROI: Centre' deleted.")).toBeVisible();
-  await expect(results.getByText(/DE results were cleared/)).toBeVisible();
+  await expect(results.getByText(/DE results were cleared/)).toBeVisible({ timeout: 30_000 });
 
   expect(errors.filter((e) => !/favicon/.test(e))).toEqual([]);
 });

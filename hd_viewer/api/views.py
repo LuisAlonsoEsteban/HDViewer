@@ -50,6 +50,7 @@ class LayerView:
         self.groups = GroupsState(sample)
         self.rois = ROIGeometry(sample)
         self.roi_preview = dict(generation=0, key=None, result=None)   # last group-seed preview
+        self.roi_outline = {}                  # outline of the last previewed geometry
         self.de = dict(header=None, merged=None, plot_data=None, names=None, colours=None, generation=0,
                        running=None, compared=None)      # (source, names) being / last compared
         self.job = dict(name=None, state="idle", message="")      # clustering or DE (they exclude each other)

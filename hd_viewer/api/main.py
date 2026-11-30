@@ -92,7 +92,9 @@ def create_app(registry=None, sweep_seconds=SWEEP_SECONDS, warm_up=None):
             immutable = path.startswith("assets/")
             return FileResponse(target, headers={"Cache-Control": "public, max-age=31536000, immutable"}
                                 if immutable else None)
-        return FileResponse(DIST / "index.html")
+        # Always revalidated: it names the current hashed bundle, so a browser
+        # must not keep an old copy (and the old bundle) after an update
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

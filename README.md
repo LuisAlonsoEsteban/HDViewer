@@ -223,6 +223,7 @@ The following environment variables override them without editing code:
 | `VHD_SEG_THREADS`, `VHD_DECONV_THREADS` | `8` | CPU threads per segmentation/deconvolution run |
 | `VHD_DECONV_GPU` | off | Pass GPUs to deconvolution containers |
 | `VHD_TARGET_BINS_PER_AXIS` | `360` | Aggregated bins along the longer side of the visible tissue; the map aggregates bins (2×2 … 12×12) to stay under it. Lower it on a busy server for lighter views |
+| `VHD_ROI_OUTLINE_MAX_VERTICES` | `50000` | ROIs with a more complex outline (e.g. a radius around a large, scattered group of bins) are not outlined on the map, since simplifying them takes minutes; their membership and actions are unaffected |
 
 Uploaded files and per-session results are written to `tmp/<session>/` in the
 repository and removed when the browser session closes.

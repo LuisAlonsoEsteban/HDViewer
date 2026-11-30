@@ -138,6 +138,33 @@ class GroupRadiusGeometryTests(unittest.TestCase):
         self.assertEqual(result.geom_type, 'MultiPolygon')
         self.assertLess(result.symmetric_difference(expected).area, 1e-10)
 
+    def test_saved_minus_group_roi_has_the_members_of_its_outline(self):
+        """Membership tests the band before the subtraction, then drops the seed bins."""
+        api = Api(self)
+        view = api.view
+        group = create_seed_group(view, ['b1_1', 'b2_1'])
+        roi = api.ok(api.post('rois', json=group_shape(group, 1.2, True)))['rois'][-1]
+        saved = next(r for r in view.rois.rois if r.id == roi['id'])
+        self.assertIsNotNone(saved.membership_geometry)
+        self.assertGreater(saved.membership_geometry.area, saved.geometry.area)
+        exact = view.rois.compute_membership(saved.geometry) & ~saved.excluded_seed_mask
+        np.testing.assert_array_equal(saved.mask, exact)
+        self.assertFalse(saved.mask[view.sample.adata.obs_names.isin(['b1_1', 'b2_1'])].any())
+        self.assertGreater(saved.mask.sum(), 0)
+
+    def test_too_complex_rois_have_no_outline_but_keep_their_members(self):
+        api = Api(self)
+        group = create_seed_group(api.view, ['b1_1', 'b2_1'])
+        with patch.object(settings, 'ROI_OUTLINE_MAX_VERTICES', 10):
+            preview = api.ok(api.post('rois/preview', json=group_shape(group, 1.2, True)))
+            self.assertIsNone(preview['xs'])
+            roi = api.ok(api.post('rois', json=group_shape(group, 1.2, True)))['rois'][-1]
+        self.assertIsNone(roi['xs'])
+        self.assertGreater(roi['count'], 0)
+        self.assertIsNone(api.ok(api.get('rois'))['rois'][-1]['xs'])        # stored with the ROI
+        box_roi = api.ok(api.post('rois', json=dict(kind='box', box=[0, 0, 2, 2])))['rois'][-1]
+        self.assertIsNotNone(box_roi['xs'])
+
     def test_physical_scale_and_holes_are_preserved(self):
         view = make_layer()
         rois = view.rois
